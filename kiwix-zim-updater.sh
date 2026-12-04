@@ -49,6 +49,9 @@ ASK=0
 # Download summary shown before step 4, filled while processing
 UpdateList=()
 UpdateTotalBytes=0
+# Results of step 4, reported by finish_banner
+UpdatedCount=0
+FailedCount=0
 # Wget2 (default wget on Fedora) treats .meta4 URLs as metalinks and downloads the ZIM itself instead of printing the XML
 META4_WGET_OPTS=()
 wget --version 2>/dev/null | head -1 | grep -q '^GNU Wget2' && META4_WGET_OPTS=(--no-metalink)
@@ -430,6 +433,45 @@ download_zim() {
   return "${PIPESTATUS[0]}"
 }
 
+# finish_banner - Final line, so a finished run cannot be mistaken for one still stuck on its last download
+finish_banner() {
+  local Color Title Detail
+  if [[ $VERIFY_LIBRARY -eq 1 ]]; then
+    Title="Library verification finished"
+  else
+    Title="All updates finished"
+  fi
+
+  if [[ $AnyDownloads -eq 0 ]]; then
+    Color=$GREEN_BOLD
+    Title="✓ $Title"
+    Detail="Nothing to download."
+  elif [[ $DEBUG -eq 1 ]]; then
+    Color=$GREEN_BOLD
+    Title="✓ Dry run finished"
+    Detail="Nothing was downloaded or deleted."
+  elif [[ $FailedCount -gt 0 ]]; then
+    Color=$RED_BOLD
+    Title="✗ Finished with errors"
+    Detail="$FailedCount failed, $UpdatedCount updated. See download.log"
+  elif [[ $DOWNLOAD_METHOD -eq 2 ]]; then
+    Color=$GREEN_BOLD
+    Title="✓ $Title"
+    Detail="Torrent files saved. Start them in your torrent client."
+  else
+    Color=$GREEN_BOLD
+    Title="✓ $Title"
+    Detail="$UpdatedCount ZIM(s) updated."
+  fi
+
+  echo -e "${Color}==========================================${CLEAR}"
+  echo -e "${Color} $Title${CLEAR}"
+  echo -e "${Color} $Detail${CLEAR}"
+  echo -e "${Color}==========================================${CLEAR}"
+  echo
+  echo "$Title: $Detail" >> download.log
+}
+
 #########################
 # Begin Script Execute
 #########################
@@ -747,6 +789,7 @@ if [ $AnyDownloads -eq 1 ]; then
         echo -e "${RED_BOLD}    ✗ Status : Could not fetch size/checksum from $BaseURL$RemotePath.meta4, skipping. Old ZIM kept.${CLEAR}"
         echo "✗ Status : Could not fetch $BaseURL$RemotePath.meta4, skipping $OldZIM" >>download.log
         echo
+        FailedCount=$((FailedCount + 1))
         continue
       fi
 
@@ -958,6 +1001,7 @@ if [ $AnyDownloads -eq 1 ]; then
       echo " !!! DOWNLOAD FAILED !!!" >>download.log
       echo -e "${RED_BOLD}    ✗ Status : Download failed. Old ZIM kept.${CLEAR}"
       echo
+      FailedCount=$((FailedCount + 1))
     fi
 
     # in all of these cases, we will not re-purge and will leave the lockfile so we know to resume later
@@ -989,6 +1033,7 @@ if [ $AnyDownloads -eq 1 ]; then
           echo "✓ Status : New ZIM downloaded successfully. Old ZIM purged." >>download.log
           [[ -f "$OldZIMPath" ]] && rm "$OldZIMPath" && rm "$OldZIMPath.sha256" 2>/dev/null # Purge old ZIM
         fi
+        UpdatedCount=$((UpdatedCount + 1))
       else
         echo -e "${GREEN_BOLD}    ✓ Status : *** Simulated ***${CLEAR}"
         echo "✓ Status : *** Simulated ***" >>download.log
@@ -997,6 +1042,7 @@ if [ $AnyDownloads -eq 1 ]; then
       if [[ $DEBUG -eq 0 ]]; then
         echo -e "${RED_BOLD}    ✗ Status : New ZIM failed verification. Old ZIM not purged.${CLEAR}"
         echo "✗ Status : New ZIM failed verification. Old ZIM not purged." >>download.log
+        FailedCount=$((FailedCount + 1))
       else
         if [[ $RequiresDownload -eq 1 ]]; then
           echo -e "${GREEN_BOLD}    ✓ Status : *** Simulated *** New zim exists, old zim purged${CLEAR}"
@@ -1049,6 +1095,8 @@ else
   echo "✓ Download: Nothing to download." >> download.log
   echo
 fi
+
+finish_banner
 
 if [[ "$CALLEDSCRIPTFILE" == "kiwix-zim.sh" ]]; then
   echo "WARNING: kiwix-zim has been deprecated in favor of kiwix-zim-updater. kiwix-zim will be a hard link to the new script name until at least 2025-01-01.\n This exit code is nonzero, but the script has not errored out. This is simply so you may notice and switch to using kiwix-zim-updater " >> download.log
